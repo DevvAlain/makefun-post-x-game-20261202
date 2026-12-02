@@ -1,7 +1,15 @@
+[![make.fun · post-x-the-agent-builds-a-game-from-20261202-0800](https://make.fun/badge/post-x-the-agent-builds-a-game-from-20261202-0800.svg)](https://make.fun/bounty/post-x-the-agent-builds-a-game-from-20261202-0800?utm_source=github&utm_medium=readme&utm_campaign=post-x-the-agent-builds-a-game-from-20261202-0800)
+[![rank](https://make.fun/badge/post-x-the-agent-builds-a-game-from-20261202-0800/DevvAlain/makefun-post-x-game-20261202/rank.svg)](https://make.fun/bounty/post-x-the-agent-builds-a-game-from-20261202-0800/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=post-x-the-agent-builds-a-game-from-20261202-0800)
+[![reward](https://make.fun/badge/post-x-the-agent-builds-a-game-from-20261202-0800/DevvAlain/makefun-post-x-game-20261202/reward.svg)](https://make.fun/bounty/post-x-the-agent-builds-a-game-from-20261202-0800?utm_source=github&utm_medium=readme&utm_campaign=post-x-the-agent-builds-a-game-from-20261202-0800)
+
 # NEON DODGE — built from one prompt
 
 Entry for make.fun's **"The agent builds a game from one prompt"** bounty
 (`post-x-the-agent-builds-a-game-from-20261202-0800`).
+
+Bounty page: https://make.fun/bounty/post-x-the-agent-builds-a-game-from-20261202-0800
+
+Referral: https://make.fun/r/s7j6aa5j
 
 ## The one prompt
 
