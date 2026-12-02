@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NEON DODGE — built from one prompt</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; padding: 0; background: #050514; height: 100%; overflow: hidden; }
+  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  canvas { background: #070718; box-shadow: 0 0 60px rgba(0, 229, 255, .25); border-radius: 8px; }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game" width="960" height="540"></canvas></div>
+<script>
+'use strict';
+// NEON DODGE — a tiny neon arcade game.
+// You are a little spaceship. Dodge the falling asteroids, collect the
+// glowing stars. 3 lives. It gets faster the longer you survive.
+// Move: arrow keys / WASD / mouse. Space or click: start / restart.
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+
+const params = new URLSearchParams(location.search);
+const AUTO = params.get('auto') === '1';   // attract-mode autopilot (?auto=1)
+
+const ship = { x: W / 2, y: H - 90, r: 16, vx: 0, vy: 0, tilt: 0 };
+let stars = [];      // background starfield
+let rocks = [];      // falling asteroids
+let pickups = [];    // glowing stars to collect
+let parts = [];      // particles
+let score = 0, lives = 3, best = 0, elapsed = 0;
+let state = 'title'; // title | playing | over
+let spawnT = 0, starT = 0, shake = 0, invuln = 0, flash = 0;
+let keys = {};
+window.__game = { get state() { return state; }, get score() { return score; },
+  get lives() { return lives; }, get rocks() { return rocks.length; } };
+
+for (let i = 0; i < 90; i++)
+  stars.push({ x: Math.random() * W, y: Math.random() * H, s: Math.random() * 2 + .5,
+               tw: Math.random() * Math.PI * 2 });
+
+function rnd(a, b) { return a + Math.random() * (b - a); }
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+
+function spawnRock() {
+  const r = rnd(14, 34);
+  rocks.push({ x: rnd(r, W - r), y: -r - 10, r, vy: rnd(120, 190) + elapsed * 4,
+               vx: rnd(-40, 40), rot: rnd(0, Math.PI * 2), vr: rnd(-1.5, 1.5),
+               pts: 7 + (Math.random() * 3 | 0), seed: Math.random() * 10 });
+}
+function spawnPickup() {
+  pickups.push({ x: rnd(24, W - 24), y: -20, r: 11, vy: rnd(90, 140), ph: rnd(0, 6) });
+}
+function burst(x, y, color, n) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, sp = rnd(40, 240);
+    parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: rnd(.3, .8), color });
+  }
+}
+function startGame() {
+  rocks = []; pickups = []; parts = [];
+  score = 0; lives = 3; elapsed = 0; spawnT = 0; starT = 0;
+  ship.x = W / 2; ship.y = H - 90; ship.vx = 0; ship.vy = 0;
+  state = 'playing';
+}
+function gameOver() {
+  state = 'over';
+  best = Math.max(best, score);
+  burst(ship.x, ship.y, '#00e5ff', 60);
+}
+function hurt() {
+  lives--; shake = 14; flash = .35; invuln = 2;
+  burst(ship.x, ship.y, '#ff2d78', 40);
+  if (lives <= 0) gameOver();
+}
+
+// ---- input ----
+addEventListener('keydown', e => {
+  keys[e.key.toLowerCase()] = true;
+  if (e.key === ' ' || e.key === 'Enter') {
+    if (state !== 'playing') startGame();
+    e.preventDefault();
+  }
+  if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(e.key.toLowerCase()))
+    e.preventDefault();
+});
+addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+let mouse = null;
+cv.addEventListener('pointermove', e => {
+  const r = cv.getBoundingClientRect();
+  mouse = { x: (e.clientX - r.left) * (W / r.width), y: (e.clientY - r.top) * (H / r.height) };
+});
+cv.addEventListener('pointerdown', () => { if (state !== 'playing') startGame(); });
+
+// ---- autopilot (attract mode, ?auto=1) ----
+function autopilot(dt) {
+  let tx = ship.x, ty = ship.y;
+  let near = null, nd = 1e9;
+  for (const p of pickups) { const d = Math.hypot(p.x - ship.x, p.y - ship.y); if (d < nd) { nd = d; near = p; } }
+  if (near) { tx = near.x; ty = near.y; }
+  for (const r of rocks) {
+    const dx = r.x - ship.x, dy = r.y - ship.y;
+    if (dy > -140 && dy < 90 && Math.abs(dx) < r.r + 70) tx = ship.x + (dx > 0 ? -140 : 140);
+  }
+  ship.x += clamp(tx - ship.x, -340 * dt, 340 * dt);
+  ship.y += clamp(ty - ship.y, -260 * dt, 260 * dt);
+  ship.x = clamp(ship.x, 24, W - 24); ship.y = clamp(ship.y, 60, H - 24);
+}
+
+// ---- update ----
+function update(dt) {
+  for (const s of stars) { s.tw += dt * 2; s.y += dt * 6; if (s.y > H) { s.y = 0; s.x = Math.random() * W; } }
+  if (state !== 'playing') return;
+  elapsed += dt;
+  if (invuln > 0) invuln -= dt;
+  if (flash > 0) flash -= dt;
+  if (shake > 0) shake *= Math.pow(.02, dt);
+
+  if (AUTO) autopilot(dt);
+  else if (mouse && (Math.abs(mouse.x - ship.x) > 4 || Math.abs(mouse.y - ship.y) > 4)) {
+    ship.x += clamp(mouse.x - ship.x, -420 * dt, 420 * dt);
+    ship.y += clamp(mouse.y - ship.y, -420 * dt, 420 * dt);
+  } else {
+    const ax = (keys['arrowright'] || keys['d'] ? 1 : 0) - (keys['arrowleft'] || keys['a'] ? 1 : 0);
+    const ay = (keys['arrowdown'] || keys['s'] ? 1 : 0) - (keys['arrowup'] || keys['w'] ? 1 : 0);
+    ship.vx = ax * 420; ship.vy = ay * 420;
+    ship.x = clamp(ship.x + ship.vx * dt, 24, W - 24);
+    ship.y = clamp(ship.y + ship.vy * dt, 60, H - 24);
+  }
+  ship.tilt = clamp((ship.vx / 420) * .35, -.35, .35);
+
+  spawnT -= dt; starT -= dt;
+  const interval = Math.max(.22, .62 - elapsed * .012);
+  if (spawnT <= 0) { spawnRock(); spawnT = interval; if (elapsed > 20 && Math.random() < .4) spawnRock(); }
+  if (starT <= 0) { spawnPickup(); starT = rnd(.8, 1.6); }
+
+  for (const r of rocks) {
+    r.y += r.vy * dt; r.x += r.vx * dt; r.rot += r.vr * dt;
+    if (r.x < r.r) { r.x = r.r; r.vx = Math.abs(r.vx); }
+    if (r.x > W - r.r) { r.x = W - r.r; r.vx = -Math.abs(r.vx); }
+  }
+  rocks = rocks.filter(r => r.y < H + 60);
+  for (const p of pickups) { p.y += p.vy * dt; p.ph += dt * 5; }
+  pickups = pickups.filter(p => p.y < H + 30);
+
+  // collisions
+  if (invuln <= 0) {
+    for (let i = 0; i < rocks.length; i++) {
+      const r = rocks[i];
+      if (Math.hypot(r.x - ship.x, r.y - ship.y) < r.r + ship.r - 6) {
+        rocks.splice(i, 1); hurt(); break;
+      }
+    }
+  }
+  for (let i = pickups.length - 1; i >= 0; i--) {
+    const p = pickups[i];
+    if (Math.hypot(p.x - ship.x, p.y - ship.y) < p.r + ship.r) {
+      pickups.splice(i, 1); score += 10;
+      burst(p.x, p.y, '#ffd319', 18);
+    }
+  }
+  for (const pt of parts) { pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.life -= dt; }
+  parts = parts.filter(p => p.life > 0);
+}
+
+// ---- draw ----
+function poly(x, y, r, n, rot) {
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const a = rot + i / n * Math.PI * 2;
+    const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r;
+    i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+  }
+  ctx.closePath();
+}
+function drawShip() {
+  ctx.save();
+  ctx.translate(ship.x, ship.y);
+  ctx.rotate(ship.tilt);
+  if (invuln > 0 && Math.floor(invuln * 12) % 2 === 0) ctx.globalAlpha = .35;
+  ctx.shadowColor = '#00e5ff'; ctx.shadowBlur = 18;
+  ctx.fillStyle = '#00e5ff';
+  ctx.beginPath();
+  ctx.moveTo(0, -20); ctx.lineTo(13, 14); ctx.lineTo(0, 7); ctx.lineTo(-13, 14);
+  ctx.closePath(); ctx.fill();
+  ctx.shadowBlur = 0; ctx.fillStyle = '#e8feff';
+  ctx.beginPath(); ctx.arc(0, -4, 4, 0, Math.PI * 2); ctx.fill();
+  // engine flame
+  const f = 10 + Math.random() * 8;
+  ctx.fillStyle = '#ff9f1c';
+  ctx.beginPath(); ctx.moveTo(-6, 14); ctx.lineTo(0, 14 + f); ctx.lineTo(6, 14); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+function draw() {
+  ctx.save();
+  if (shake > .3) ctx.translate(rnd(-shake, shake), rnd(-shake, shake));
+  ctx.fillStyle = '#070718'; ctx.fillRect(-20, -20, W + 40, H + 40);
+  // nebula
+  const g = ctx.createRadialGradient(W * .8, H * .2, 10, W * .8, H * .2, 320);
+  g.addColorStop(0, 'rgba(255,45,120,.10)'); g.addColorStop(1, 'rgba(255,45,120,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  const g2 = ctx.createRadialGradient(W * .15, H * .75, 10, W * .15, H * .75, 300);
+  g2.addColorStop(0, 'rgba(0,229,255,.10)'); g2.addColorStop(1, 'rgba(0,229,255,0)');
+  ctx.fillStyle = g2; ctx.fillRect(0, 0, W, H);
+  for (const s of stars) {
+    ctx.globalAlpha = .35 + .35 * Math.sin(s.tw);
+    ctx.fillStyle = '#cfe9ff'; ctx.fillRect(s.x, s.y, s.s, s.s);
+  }
+  ctx.globalAlpha = 1;
+  // pickups
+  for (const p of pickups) {
+    const pulse = 1 + .2 * Math.sin(p.ph);
+    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.ph * .4);
+    ctx.shadowColor = '#ffd319'; ctx.shadowBlur = 16; ctx.fillStyle = '#ffd319';
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = i / 8 * Math.PI * 2, rr = (i % 2 ? 4 : 11) * pulse;
+      const px = Math.cos(a) * rr, py = Math.sin(a) * rr;
+      i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    }
+    ctx.closePath(); ctx.fill(); ctx.restore();
+  }
+  // rocks
+  for (const r of rocks) {
+    ctx.save(); ctx.translate(r.x, r.y); ctx.rotate(r.rot);
+    ctx.shadowColor = '#ff2d78'; ctx.shadowBlur = 12;
+    ctx.fillStyle = '#3d0f24'; ctx.strokeStyle = '#ff2d78'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i < r.pts; i++) {
+      const a = i / r.pts * Math.PI * 2;
+      const rr = r.r * (0.78 + 0.22 * Math.sin(r.seed + i * 2.7));
+      const px = Math.cos(a) * rr, py = Math.sin(a) * rr;
+      i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.shadowBlur = 0; ctx.fillStyle = '#ff2d78';
+    ctx.beginPath(); ctx.arc(-r.r * .25, -r.r * .2, r.r * .14, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  // particles
+  for (const pt of parts) {
+    ctx.globalAlpha = Math.max(0, pt.life / .8);
+    ctx.fillStyle = pt.color; ctx.fillRect(pt.x - 2, pt.y - 2, 4, 4);
+  }
+  ctx.globalAlpha = 1;
+  if (state !== 'over') drawShip();
+
+  // HUD
+  ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  ctx.font = 'bold 26px "DejaVu Sans", sans-serif';
+  ctx.fillStyle = '#e8feff'; ctx.shadowColor = '#00e5ff'; ctx.shadowBlur = 8;
+  ctx.fillText('SCORE  ' + score, 18, 14);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#ffd319'; ctx.shadowColor = '#ffd319';
+  ctx.fillText('★'.repeat(Math.max(0, lives)) + '☆'.repeat(Math.max(0, 3 - lives)), W - 18, 14);
+  ctx.shadowBlur = 0;
+  ctx.textAlign = 'center';
+  ctx.font = '16px "DejaVu Sans", sans-serif';
+  ctx.fillStyle = 'rgba(207,233,255,.75)';
+  ctx.fillText('NEON DODGE  ·  arrows / WASD / mouse — dodge rocks, grab stars', W / 2, H - 28);
+
+  if (state === 'title') {
+    ctx.fillStyle = 'rgba(5,5,20,.55)'; ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 64px "DejaVu Sans", sans-serif';
+    ctx.fillStyle = '#00e5ff'; ctx.shadowColor = '#00e5ff'; ctx.shadowBlur = 26;
+    ctx.fillText('NEON DODGE', W / 2, H / 2 - 96);
+    ctx.shadowBlur = 0;
+    ctx.font = '22px "DejaVu Sans", sans-serif'; ctx.fillStyle = '#e8feff';
+    ctx.fillText('Dodge the asteroids. Grab the stars. Survive.', W / 2, H / 2 - 8);
+    ctx.font = 'bold 24px "DejaVu Sans", sans-serif'; ctx.fillStyle = '#ffd319';
+    ctx.fillText('▶  PRESS SPACE OR CLICK TO PLAY', W / 2, H / 2 + 52);
+    ctx.font = '16px "DejaVu Sans", sans-serif'; ctx.fillStyle = 'rgba(207,233,255,.8)';
+    ctx.fillText('built by an AI agent from ONE prompt', W / 2, H / 2 + 100);
+  }
+  if (state === 'over') {
+    ctx.fillStyle = 'rgba(5,5,20,.6)'; ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 56px "DejaVu Sans", sans-serif';
+    ctx.fillStyle = '#ff2d78'; ctx.shadowColor = '#ff2d78'; ctx.shadowBlur = 24;
+    ctx.fillText('GAME OVER', W / 2, H / 2 - 84);
+    ctx.shadowBlur = 0;
+    ctx.font = 'bold 30px "DejaVu Sans", sans-serif'; ctx.fillStyle = '#e8feff';
+    ctx.fillText('SCORE  ' + score + '    ·    BEST  ' + best, W / 2, H / 2 - 6);
+    ctx.font = 'bold 22px "DejaVu Sans", sans-serif'; ctx.fillStyle = '#ffd319';
+    ctx.fillText('▶  PRESS SPACE TO PLAY AGAIN', W / 2, H / 2 + 52);
+  }
+  if (flash > 0) { ctx.fillStyle = `rgba(255,45,120,${flash * .5})`; ctx.fillRect(0, 0, W, H); }
+  ctx.restore();
+}
+
+let last = performance.now();
+function loop(t) {
+  const dt = Math.min(.05, (t - last) / 1000); last = t;
+  update(dt); draw();
+  requestAnimationFrame(loop);
+}
+if (AUTO) startGame();
+window.__shotReady = true;
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
